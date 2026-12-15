@@ -83,6 +83,43 @@ class SnippetRepositoryTest(
     }
 
     @Test
+    fun `the compliance column holds only the lint result, the job state is apart`() {
+        val (pending, failed, done) =
+            saveAll(
+                snippet("pending", compliance = Compliance.PENDING),
+                snippet("failed", compliance = Compliance.FAILED),
+                snippet("done", compliance = Compliance.COMPLIANT),
+            )
+
+        fun stored(id: java.util.UUID): List<*> {
+            val query = entityManager.entityManager.createNativeQuery("select compliance, processing_status from snippet where id = ?1")
+            query.setParameter(1, id)
+            return (query.singleResult as Array<*>).toList()
+        }
+
+        assertEquals(listOf(null, "pending"), stored(pending.id))
+        assertEquals(listOf(null, "failed"), stored(failed.id))
+        assertEquals(listOf("compliant", "idle"), stored(done.id))
+    }
+
+    @Test
+    fun `a job running hides the previous result, and finishing shows the new one`() {
+        val saved = saveAll(snippet("a", compliance = Compliance.COMPLIANT)).single()
+        val ids = listOf(saved.id)
+
+        saved.compliance = Compliance.PENDING
+        repository.saveAndFlush(saved)
+        assertEquals(listOf("a"), names(ids, SnippetFilter(compliance = Compliance.PENDING)))
+        assertEquals(emptyList(), names(ids, SnippetFilter(compliance = Compliance.COMPLIANT)))
+        assertEquals(Compliance.COMPLIANT, saved.lintResult)
+
+        saved.compliance = Compliance.NOT_COMPLIANT
+        repository.saveAndFlush(saved)
+        assertEquals(listOf("a"), names(ids, SnippetFilter(compliance = Compliance.NOT_COMPLIANT)))
+        assertEquals(emptyList(), names(ids, SnippetFilter(compliance = Compliance.PENDING)))
+    }
+
+    @Test
     fun `only returns the given ids`() {
         val (a, _, c) = saveAll(snippet("a"), snippet("b"), snippet("c"))
 

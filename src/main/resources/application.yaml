@@ -48,7 +48,7 @@ management:
     web:
       base-path: /
       exposure:
-        include: health, prometheus
+        include: health, prometheus, dependencies
   endpoint:
     health:
       probes:
@@ -56,6 +56,8 @@ management:
   metrics:
     tags:
       service: ${spring.application.name}
+      # Para separar dev de prod en New Relic (las métricas OTLP no llevan la etiqueta del agente)
+      environment: ${ENVIRONMENT:local}
     distribution:
       # Latency: histograms, so percentiles can be aggregated across replicas
       percentiles-histogram:

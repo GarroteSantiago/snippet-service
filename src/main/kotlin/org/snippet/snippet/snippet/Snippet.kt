@@ -8,6 +8,7 @@ import jakarta.persistence.Converter
 import jakarta.persistence.Entity
 import jakarta.persistence.Id
 import jakarta.persistence.Table
+import jakarta.persistence.Transient
 import org.hibernate.annotations.JdbcTypeCode
 import org.hibernate.type.SqlTypes
 import java.time.Instant
@@ -28,8 +29,8 @@ class Snippet(
     val ownerId: String,
     @Column(name = "owner_name")
     val ownerName: String,
-    @Convert(converter = ComplianceConverter::class)
-    var compliance: Compliance = Compliance.PENDING,
+    // Only to build it: what is stored is [lintResult] and [processing]
+    compliance: Compliance = Compliance.PENDING,
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "lint_violations")
     var lintViolations: MutableList<StoredViolation> = mutableListOf(),
@@ -37,7 +38,34 @@ class Snippet(
     val createdAt: Instant = Instant.now(),
     @Column(name = "updated_at")
     var updatedAt: Instant = createdAt,
-)
+) {
+    /** The result of the last lint: only `compliant` or `not-compliant`, null until there is one. */
+    @Convert(converter = ComplianceConverter::class)
+    @Column(name = "compliance")
+    var lintResult: Compliance? = compliance.takeIf { it.isLintResult }
+
+    /** The state of the job that computes it, apart from the result: it is transient. */
+    @Convert(converter = ProcessingConverter::class)
+    @Column(name = "processing_status")
+    var processing: Processing = Processing.of(compliance)
+
+    /**
+     * What the API shows: `pending` or `failed` while the job says so, the lint result otherwise.
+     * Setting it splits the value back into the two columns.
+     */
+    @get:Transient
+    var compliance: Compliance
+        get() =
+            when (processing) {
+                Processing.PENDING -> Compliance.PENDING
+                Processing.FAILED -> Compliance.FAILED
+                Processing.IDLE -> lintResult ?: Compliance.PENDING
+            }
+        set(value) {
+            if (value.isLintResult) lintResult = value
+            processing = Processing.of(value)
+        }
+}
 
 /**
  * A lint violation as stored in `lint_violations`. Mutable with defaults so any
@@ -59,6 +87,9 @@ enum class Compliance(
     COMPLIANT("compliant"),
     ;
 
+    /** `compliant` and `not-compliant` are results of a lint; `pending` and `failed` are states of the job. */
+    val isLintResult: Boolean get() = this == NOT_COMPLIANT || this == COMPLIANT
+
     companion object {
         fun fromValue(value: String): Compliance =
             entries.find { it.value == value } ?: throw IllegalArgumentException("Unknown compliance '$value'")
@@ -67,8 +98,38 @@ enum class Compliance(
 
 /** Stores [Compliance] with its contract value (`not-compliant`), not the enum name. */
 @Converter
-class ComplianceConverter : AttributeConverter<Compliance, String> {
-    override fun convertToDatabaseColumn(attribute: Compliance): String = attribute.value
+class ComplianceConverter : AttributeConverter<Compliance?, String?> {
+    override fun convertToDatabaseColumn(attribute: Compliance?): String? = attribute?.value
 
-    override fun convertToEntityAttribute(dbData: String): Compliance = Compliance.fromValue(dbData)
+    override fun convertToEntityAttribute(dbData: String?): Compliance? = dbData?.let(Compliance::fromValue)
+}
+
+/** State of the job that lints a snippet (`processing_status`). It is not a property of the snippet. */
+enum class Processing(
+    val value: String,
+) {
+    IDLE("idle"),
+    PENDING("pending"),
+    FAILED("failed"),
+    ;
+
+    companion object {
+        /** The state that goes with a [Compliance] shown by the API. */
+        fun of(compliance: Compliance): Processing =
+            when (compliance) {
+                Compliance.PENDING -> PENDING
+                Compliance.FAILED -> FAILED
+                Compliance.COMPLIANT, Compliance.NOT_COMPLIANT -> IDLE
+            }
+
+        fun fromValue(value: String): Processing =
+            entries.find { it.value == value } ?: throw IllegalArgumentException("Unknown processing status '$value'")
+    }
+}
+
+@Converter
+class ProcessingConverter : AttributeConverter<Processing, String> {
+    override fun convertToDatabaseColumn(attribute: Processing): String = attribute.value
+
+    override fun convertToEntityAttribute(dbData: String): Processing = Processing.fromValue(dbData)
 }

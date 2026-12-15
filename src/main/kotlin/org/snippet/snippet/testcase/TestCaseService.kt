@@ -57,7 +57,9 @@ class TestCaseService(
                 inputs = request.input.toMutableList(),
                 expectedOutputs = request.output.toMutableList(),
             )
-        return repository.save(test).toResponse()
+        val saved = repository.save(test)
+        log.info("User {} created test {} \"{}\" of snippet {}", user.id, saved.id, saved.name, snippetId)
+        return saved.toResponse()
     }
 
     /** Replaces the whole test. The last result was for the old test, so it's cleared. */
@@ -75,6 +77,7 @@ class TestCaseService(
         test.lastResult = null
         test.lastRunAt = null
         test.updatedAt = Instant.now()
+        log.info("User {} replaced test {} of snippet {}; its last result was cleared", user.id, testId, snippetId)
         return repository.save(test).toResponse()
     }
 
@@ -85,6 +88,7 @@ class TestCaseService(
     ) {
         permissions.authorize(user, snippetId, Action.WRITE)
         repository.delete(find(snippetId, testId))
+        log.info("User {} deleted test {} of snippet {}", user.id, testId, snippetId)
     }
 
     /** Runs a saved test (US-09) and keeps its result as `lastResult`. `READ` is enough. */

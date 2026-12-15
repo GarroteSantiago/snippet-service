@@ -5,12 +5,14 @@ import org.snippet.snippet.clients.asset.AssetClient
 import org.snippet.snippet.clients.auth0.UserDirectory
 import org.snippet.snippet.clients.permission.Action
 import org.snippet.snippet.clients.permission.PermissionClient
+import org.snippet.snippet.clients.permission.RelationFilter
 import org.snippet.snippet.clients.permission.Role
 import org.snippet.snippet.clients.runner.Diagnostic
 import org.snippet.snippet.clients.runner.RunnerClient
 import org.snippet.snippet.common.error.BadRequestException
 import org.snippet.snippet.common.error.InvalidCodeException
 import org.snippet.snippet.common.error.NotFoundException
+import org.snippet.snippet.common.observability.BusinessMetrics
 import org.snippet.snippet.common.security.CurrentUser
 import org.snippet.snippet.language.LanguageCatalog
 import org.snippet.snippet.processing.SnippetJobs
@@ -36,6 +38,7 @@ class SnippetService(
     private val languages: LanguageCatalog,
     private val jobs: SnippetJobs,
     private val users: UserDirectory,
+    private val metrics: BusinessMetrics? = null,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -74,6 +77,15 @@ class SnippetService(
             undo("metadata of ${snippet.id}") { repository.deleteById(snippet.id) }
             throw e
         }
+        log.info(
+            "User {} created snippet {} \"{}\" ({} {}, {} chars); its lint was queued",
+            user.id,
+            snippet.id,
+            snippet.name,
+            snippet.language,
+            snippet.version,
+            request.content.length,
+        )
         // compliance stays pending until the result arrives (or goes to failed if it can't be published)
         jobs.lint(snippet, request.content)
         return snippet.toResponse(Role.OWNER, request.content)
@@ -123,6 +135,12 @@ class SnippetService(
         }
         snippet.updatedAt = Instant.now()
         repository.save(snippet)
+        log.info(
+            "User {} updated snippet {}: {}",
+            user.id,
+            snippet.id,
+            changes(request, previous.version, version).ifEmpty { "nothing changed" },
+        )
 
         if (request.content != null) {
             try {
@@ -156,6 +174,12 @@ class SnippetService(
         val snippet = find(id)
         // Its tests go with it: `test_case.snippet_id` is ON DELETE CASCADE
         repository.delete(snippet)
+        log.info(
+            "User {} deleted snippet {} \"{}\" and its tests; its content and permissions are cleaned up next",
+            user.id,
+            id,
+            snippet.name,
+        )
         undo("content of $id") { assets.delete(CONTENT, snippet.key) }
         undo("formatted content of $id") { assets.delete(FORMATTED, snippet.key) }
         undo("permissions of $id") { permissions.revokeAll(id) }
@@ -167,13 +191,19 @@ class SnippetService(
         query: SnippetQuery,
     ): SnippetPage {
         val roles = permissions.accessibleSnippets(user.id, query.relation).associate { it.snippetId to it.role }
-        if (roles.isEmpty()) return SnippetPage(query.page, query.pageSize, 0, emptyList())
+        val filtered =
+            query.relation != RelationFilter.ALL || with(query.filter) { !name.isNullOrBlank() || language != null || compliance != null }
+        if (roles.isEmpty()) {
+            metrics?.listed(0, filtered)
+            return SnippetPage(query.page, query.pageSize, 0, emptyList())
+        }
 
         val direction = if (query.order == SortOrder.DESC) Sort.Direction.DESC else Sort.Direction.ASC
         val sortBy = Sort.Order(direction, query.sort.property).let { if (query.sort == SortField.NAME) it.ignoreCase() else it }
         // The id breaks ties, so pages don't overlap
         val pageable = PageRequest.of(query.page, query.pageSize, Sort.by(sortBy, Sort.Order.asc("id")))
         val page = repository.findAll(SnippetSpecs.accessible(roles.keys, query.filter), pageable)
+        metrics?.listed(page.totalElements, filtered)
         return SnippetPage(
             page = query.page,
             pageSize = query.pageSize,
@@ -197,7 +227,9 @@ class SnippetService(
         val snippet = find(id)
         if (targetUserId == user.id) throw BadRequestException("You can't share a snippet with yourself")
         if (!users.exists(targetUserId)) throw BadRequestException("User $targetUserId does not exist")
-        if (!permissions.grant(id, targetUserId, Role.READ)) {
+        if (permissions.grant(id, targetUserId, Role.READ)) {
+            log.info("User {} shared snippet {} with {} (READ)", user.id, id, targetUserId)
+        } else {
             log.info("User {} already had access to snippet {}", targetUserId, id)
         }
         return snippet.toResponse(Role.OWNER, content(snippet))
@@ -268,6 +300,21 @@ class SnippetService(
         }
     }
 
+    /** What an update changed, in words, for the log (not the values: a description or the code can be long). */
+    private fun changes(
+        request: UpdateSnippetRequest,
+        previousVersion: String,
+        version: String,
+    ): String =
+        listOfNotNull(
+            "name".takeIf { request.name != null },
+            "description".takeIf { request.description != null },
+            "content (lint, format and tests re-queued, compliance back to pending)".takeIf { request.content != null },
+            "version $previousVersion -> $version (revalidated, lint, format and tests re-queued)".takeIf { version != previousVersion },
+            "language".takeIf { request.language != null },
+            "extension".takeIf { request.extension != null },
+        ).joinToString(", ")
+
     private fun Snippet.toResponse(
         role: Role,
         content: String? = null,
@@ -305,13 +352,14 @@ private data class SnippetSnapshot(
     val language: String,
     val version: String,
     val extension: String,
-    val compliance: Compliance,
+    val lintResult: Compliance?,
+    val processing: Processing,
     val lintViolations: List<StoredViolation>,
     val updatedAt: Instant,
 )
 
 private fun Snippet.snapshot() =
-    SnippetSnapshot(name, description, language, version, extension, compliance, lintViolations.toList(), updatedAt)
+    SnippetSnapshot(name, description, language, version, extension, lintResult, processing, lintViolations.toList(), updatedAt)
 
 private fun Snippet.restore(snapshot: SnippetSnapshot): Snippet =
     apply {
@@ -320,7 +368,8 @@ private fun Snippet.restore(snapshot: SnippetSnapshot): Snippet =
         language = snapshot.language
         version = snapshot.version
         extension = snapshot.extension
-        compliance = snapshot.compliance
+        lintResult = snapshot.lintResult
+        processing = snapshot.processing
         lintViolations = snapshot.lintViolations.toMutableList()
         updatedAt = snapshot.updatedAt
     }

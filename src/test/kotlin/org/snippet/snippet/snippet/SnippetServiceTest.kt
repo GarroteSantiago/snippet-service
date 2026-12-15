@@ -1,5 +1,6 @@
 package org.snippet.snippet.snippet
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.snippet.snippet.clients.auth0.UserSummary
@@ -10,6 +11,7 @@ import org.snippet.snippet.common.error.ForbiddenException
 import org.snippet.snippet.common.error.InvalidCodeException
 import org.snippet.snippet.common.error.NotFoundException
 import org.snippet.snippet.common.error.UpstreamException
+import org.snippet.snippet.common.observability.BusinessMetrics
 import org.snippet.snippet.common.security.CurrentUser
 import org.snippet.snippet.language.LanguageCatalog
 import org.snippet.snippet.language.LanguageProperties
@@ -247,7 +249,36 @@ class SnippetServiceTest {
         val pageable = repository.lastPageable!!
         assertEquals(2, pageable.pageNumber)
         assertEquals(5, pageable.pageSize)
-        assertEquals(listOf(Sort.Order.desc("compliance"), Sort.Order.asc("id")), pageable.sort.toList())
+        assertEquals(listOf(Sort.Order.desc("lintResult"), Sort.Order.asc("id")), pageable.sort.toList())
+    }
+
+    @Test
+    fun `each listing is counted, empty or not, filtered or not`() {
+        val registry = SimpleMeterRegistry()
+        val measured =
+            SnippetService(
+                repository,
+                permissions,
+                runner,
+                assets,
+                LanguageCatalog(runner, LanguageProperties()),
+                processing.jobs,
+                users,
+                BusinessMetrics(registry),
+            )
+
+        measured.list(alice, SnippetQuery())
+        create()
+        measured.list(alice, SnippetQuery())
+        measured.list(alice, SnippetQuery(relation = RelationFilter.SHARED))
+
+        fun counted(
+            empty: Boolean,
+            filtered: Boolean,
+        ) = registry.counter("snippets.listed", "empty", "$empty", "filtered", "$filtered").count()
+        assertEquals(1.0, counted(empty = true, filtered = false))
+        assertEquals(1.0, counted(empty = false, filtered = false))
+        assertEquals(1.0, counted(empty = true, filtered = true))
     }
 
     @Test
