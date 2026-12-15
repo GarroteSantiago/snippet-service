@@ -74,6 +74,15 @@ class SnippetService(
             undo("metadata of ${snippet.id}") { repository.deleteById(snippet.id) }
             throw e
         }
+        log.info(
+            "User {} created snippet {} \"{}\" ({} {}, {} chars); its lint was queued",
+            user.id,
+            snippet.id,
+            snippet.name,
+            snippet.language,
+            snippet.version,
+            request.content.length,
+        )
         // compliance stays pending until the result arrives (or goes to failed if it can't be published)
         jobs.lint(snippet, request.content)
         return snippet.toResponse(Role.OWNER, request.content)
@@ -123,6 +132,12 @@ class SnippetService(
         }
         snippet.updatedAt = Instant.now()
         repository.save(snippet)
+        log.info(
+            "User {} updated snippet {}: {}",
+            user.id,
+            snippet.id,
+            changes(request, previous.version, version).ifEmpty { "nothing changed" },
+        )
 
         if (request.content != null) {
             try {
@@ -156,6 +171,12 @@ class SnippetService(
         val snippet = find(id)
         // Its tests go with it: `test_case.snippet_id` is ON DELETE CASCADE
         repository.delete(snippet)
+        log.info(
+            "User {} deleted snippet {} \"{}\" and its tests; its content and permissions are cleaned up next",
+            user.id,
+            id,
+            snippet.name,
+        )
         undo("content of $id") { assets.delete(CONTENT, snippet.key) }
         undo("formatted content of $id") { assets.delete(FORMATTED, snippet.key) }
         undo("permissions of $id") { permissions.revokeAll(id) }
@@ -197,7 +218,9 @@ class SnippetService(
         val snippet = find(id)
         if (targetUserId == user.id) throw BadRequestException("You can't share a snippet with yourself")
         if (!users.exists(targetUserId)) throw BadRequestException("User $targetUserId does not exist")
-        if (!permissions.grant(id, targetUserId, Role.READ)) {
+        if (permissions.grant(id, targetUserId, Role.READ)) {
+            log.info("User {} shared snippet {} with {} (READ)", user.id, id, targetUserId)
+        } else {
             log.info("User {} already had access to snippet {}", targetUserId, id)
         }
         return snippet.toResponse(Role.OWNER, content(snippet))
@@ -267,6 +290,21 @@ class SnippetService(
             log.error("Could not clean up {}; it's left orphaned", what, e)
         }
     }
+
+    /** What an update changed, in words, for the log (not the values: a description or the code can be long). */
+    private fun changes(
+        request: UpdateSnippetRequest,
+        previousVersion: String,
+        version: String,
+    ): String =
+        listOfNotNull(
+            "name".takeIf { request.name != null },
+            "description".takeIf { request.description != null },
+            "content (lint, format and tests re-queued, compliance back to pending)".takeIf { request.content != null },
+            "version $previousVersion -> $version (revalidated, lint, format and tests re-queued)".takeIf { version != previousVersion },
+            "language".takeIf { request.language != null },
+            "extension".takeIf { request.extension != null },
+        ).joinToString(", ")
 
     private fun Snippet.toResponse(
         role: Role,

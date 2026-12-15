@@ -1,5 +1,6 @@
 package org.snippet.snippet.rules
 
+import org.slf4j.LoggerFactory
 import org.snippet.snippet.clients.runner.RuleConfig
 import org.snippet.snippet.clients.runner.RuleType
 import org.snippet.snippet.clients.runner.RunnerClient
@@ -42,6 +43,8 @@ class RuleService(
     private val runner: RunnerClient,
     private val jobs: SnippetJobs,
 ) {
+    private val log = LoggerFactory.getLogger(javaClass)
+
     fun get(
         userId: String,
         type: RuleType,
@@ -59,6 +62,13 @@ class RuleService(
     ): List<Rule> {
         val rules = validate(type, input)
         repository.save(userId, type, rules)
+        log.info(
+            "User {} saved their {} rules ({} of {} active); reprocessing all their snippets in the background",
+            userId,
+            type,
+            rules.count { it.isActive },
+            rules.size,
+        )
         when (type) {
             RuleType.LINT -> jobs.lintAllOf(userId, rules)
             RuleType.FORMAT -> jobs.formatAllOf(userId, rules)

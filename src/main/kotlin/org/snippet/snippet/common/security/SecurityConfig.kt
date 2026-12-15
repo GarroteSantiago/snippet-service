@@ -32,6 +32,7 @@ class SecurityConfig(
             authorizeHttpRequests {
                 authorize("/health", permitAll)
                 authorize("/health/**", permitAll)
+                authorize("/dependencies", permitAll)
                 // /prometheus only on the internal metrics port, without a token (MetricsPortConfig)
                 MetricsRequests(metricsPort).let {
                     authorize(it.onMetricsPort, permitAll)
