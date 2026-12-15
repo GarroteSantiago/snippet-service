@@ -52,14 +52,7 @@ class SnippetController(
         @AuthenticationPrincipal jwt: Jwt,
         @Valid @RequestBody request: CreateSnippetRequest,
     ): ResponseEntity<SnippetResponse> {
-        val snippet = service.create(CurrentUser.from(jwt), request)
-        val location =
-            ServletUriComponentsBuilder
-                .fromCurrentRequest()
-                .path("/{id}")
-                .buildAndExpand(snippet.id)
-                .toUri()
-        return ResponseEntity.created(location).body(snippet)
+        throw UpstreamException("", )
     }
 
     @GetMapping("/{snippetId}")
