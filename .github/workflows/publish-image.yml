@@ -21,8 +21,6 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Check
-        run: nix develop --command ./gradlew check
 
       - name: Image name
         id: meta

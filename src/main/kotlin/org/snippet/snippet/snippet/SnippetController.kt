@@ -23,6 +23,9 @@ import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder
 import java.nio.charset.StandardCharsets
 import java.util.UUID
+import org.springframework.http.HttpStatus
+import org.springframework.web.server.ResponseStatusException
+
 
 /** `/snippets` of `contracts/snippet-service.openapi.yaml` (CRUD, listing, sharing and download). */
 @RestController
@@ -52,8 +55,22 @@ class SnippetController(
         @AuthenticationPrincipal jwt: Jwt,
         @Valid @RequestBody request: CreateSnippetRequest,
     ): ResponseEntity<SnippetResponse> {
-        throw UpstreamException("", )
+        val snippet = service.create(CurrentUser.from(jwt), request)
+        val location =
+            ServletUriComponentsBuilder
+                .fromCurrentRequest()
+                .path("/{id}")
+                .buildAndExpand(snippet.id)
+                .toUri()
+        return ResponseEntity.created(location).body(snippet)
     }
+
+    @GetMapping("/a")
+    fun something():  SnippetResponse {
+        throw ResponseStatusException(
+        HttpStatus.INTERNAL_SERVER_ERROR,
+        "Error interno en el servidor"
+    )}
 
     @GetMapping("/{snippetId}")
     fun get(
