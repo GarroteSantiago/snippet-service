@@ -5,12 +5,14 @@ import org.snippet.snippet.clients.asset.AssetClient
 import org.snippet.snippet.clients.auth0.UserDirectory
 import org.snippet.snippet.clients.permission.Action
 import org.snippet.snippet.clients.permission.PermissionClient
+import org.snippet.snippet.clients.permission.RelationFilter
 import org.snippet.snippet.clients.permission.Role
 import org.snippet.snippet.clients.runner.Diagnostic
 import org.snippet.snippet.clients.runner.RunnerClient
 import org.snippet.snippet.common.error.BadRequestException
 import org.snippet.snippet.common.error.InvalidCodeException
 import org.snippet.snippet.common.error.NotFoundException
+import org.snippet.snippet.common.observability.BusinessMetrics
 import org.snippet.snippet.common.security.CurrentUser
 import org.snippet.snippet.language.LanguageCatalog
 import org.snippet.snippet.processing.SnippetJobs
@@ -36,6 +38,7 @@ class SnippetService(
     private val languages: LanguageCatalog,
     private val jobs: SnippetJobs,
     private val users: UserDirectory,
+    private val metrics: BusinessMetrics? = null,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -188,13 +191,19 @@ class SnippetService(
         query: SnippetQuery,
     ): SnippetPage {
         val roles = permissions.accessibleSnippets(user.id, query.relation).associate { it.snippetId to it.role }
-        if (roles.isEmpty()) return SnippetPage(query.page, query.pageSize, 0, emptyList())
+        val filtered =
+            query.relation != RelationFilter.ALL || with(query.filter) { !name.isNullOrBlank() || language != null || compliance != null }
+        if (roles.isEmpty()) {
+            metrics?.listed(0, filtered)
+            return SnippetPage(query.page, query.pageSize, 0, emptyList())
+        }
 
         val direction = if (query.order == SortOrder.DESC) Sort.Direction.DESC else Sort.Direction.ASC
         val sortBy = Sort.Order(direction, query.sort.property).let { if (query.sort == SortField.NAME) it.ignoreCase() else it }
         // The id breaks ties, so pages don't overlap
         val pageable = PageRequest.of(query.page, query.pageSize, Sort.by(sortBy, Sort.Order.asc("id")))
         val page = repository.findAll(SnippetSpecs.accessible(roles.keys, query.filter), pageable)
+        metrics?.listed(page.totalElements, filtered)
         return SnippetPage(
             page = query.page,
             pageSize = query.pageSize,
