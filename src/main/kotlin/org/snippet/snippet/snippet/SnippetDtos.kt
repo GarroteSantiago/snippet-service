@@ -89,7 +89,7 @@ enum class SortField(
 ) {
     NAME("name", "name"),
     LANGUAGE("language", "language"),
-    COMPLIANCE("compliance", "compliance"),
+    COMPLIANCE("compliance", "lintResult"),
 }
 
 enum class SortOrder(

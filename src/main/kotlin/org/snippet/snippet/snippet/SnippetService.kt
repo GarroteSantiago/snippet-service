@@ -305,13 +305,14 @@ private data class SnippetSnapshot(
     val language: String,
     val version: String,
     val extension: String,
-    val compliance: Compliance,
+    val lintResult: Compliance?,
+    val processing: Processing,
     val lintViolations: List<StoredViolation>,
     val updatedAt: Instant,
 )
 
 private fun Snippet.snapshot() =
-    SnippetSnapshot(name, description, language, version, extension, compliance, lintViolations.toList(), updatedAt)
+    SnippetSnapshot(name, description, language, version, extension, lintResult, processing, lintViolations.toList(), updatedAt)
 
 private fun Snippet.restore(snapshot: SnippetSnapshot): Snippet =
     apply {
@@ -320,7 +321,8 @@ private fun Snippet.restore(snapshot: SnippetSnapshot): Snippet =
         language = snapshot.language
         version = snapshot.version
         extension = snapshot.extension
-        compliance = snapshot.compliance
+        lintResult = snapshot.lintResult
+        processing = snapshot.processing
         lintViolations = snapshot.lintViolations.toMutableList()
         updatedAt = snapshot.updatedAt
     }

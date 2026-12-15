@@ -32,10 +32,24 @@ object SnippetSpecs {
                         add(cb.like(cb.lower(root.get("name")), "%${escapeLike(it.lowercase())}%", '\\'))
                     }
                     filter.language?.let { add(cb.equal(root.get<String>("language"), it)) }
-                    filter.compliance?.let { add(cb.equal(root.get<Compliance>("compliance"), it)) }
+                    filter.compliance?.let { add(withCompliance(it, root, cb)) }
                 }
             cb.and(*predicates.toTypedArray())
         }
+
+    // `pending` and `failed` are the state of the job; the others are the result, valid only when no job is running
+    private fun withCompliance(
+        compliance: Compliance,
+        root: jakarta.persistence.criteria.Root<Snippet>,
+        cb: jakarta.persistence.criteria.CriteriaBuilder,
+    ) = if (compliance.isLintResult) {
+        cb.and(
+            cb.equal(root.get<Processing>("processing"), Processing.IDLE),
+            cb.equal(root.get<Compliance>("lintResult"), compliance),
+        )
+    } else {
+        cb.equal(root.get<Processing>("processing"), Processing.of(compliance))
+    }
 
     // So `%` and `_` typed by the user are matched literally
     private fun escapeLike(text: String): String =

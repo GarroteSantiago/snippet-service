@@ -247,7 +247,7 @@ class SnippetServiceTest {
         val pageable = repository.lastPageable!!
         assertEquals(2, pageable.pageNumber)
         assertEquals(5, pageable.pageSize)
-        assertEquals(listOf(Sort.Order.desc("compliance"), Sort.Order.asc("id")), pageable.sort.toList())
+        assertEquals(listOf(Sort.Order.desc("lintResult"), Sort.Order.asc("id")), pageable.sort.toList())
     }
 
     @Test
